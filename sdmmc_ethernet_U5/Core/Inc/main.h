@@ -31,7 +31,9 @@ extern "C" {
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "enc28j60.h"
+#include "enc_netif.h"
+#include "http_server.h"
 /* USER CODE END Includes */
 
 /* Exported types ------------------------------------------------------------*/
@@ -57,6 +59,10 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define ETH_RESET_Pin GPIO_PIN_4
+#define ETH_RESET_GPIO_Port GPIOA
+#define ETH_CHIP_SELECT_Pin GPIO_PIN_5
+#define ETH_CHIP_SELECT_GPIO_Port GPIOA
 
 /* USER CODE BEGIN Private defines */
 

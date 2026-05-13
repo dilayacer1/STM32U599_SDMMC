@@ -23,6 +23,15 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "fx_stm32_sd_driver.h"
+#include "string.h"
+#include "lwip/init.h"
+#include "lwip/netif.h"
+#include "lwip/timeouts.h"
+#include "netif/etharp.h"
+#include "lwip/tcp.h"
+#include "enc28j60.h"
+#include "enc_netif.h"
+#include "http_server.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -44,14 +53,24 @@
 
 SD_HandleTypeDef hsd1;
 
+SPI_HandleTypeDef hspi1;
+
 /* USER CODE BEGIN PV */
+//SD MMC
 UCHAR media_buffer[512];
+//ETHERNET
+uint8_t enc_revision = 0;
+extern uint8_t mac_addr[6];
+uint16_t button_count;
+struct netif enc_netif;
+uint8_t pkt_buf[400];
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_SDMMC1_SD_Init(void);
+static void MX_SPI1_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -92,6 +111,7 @@ int main(void)
   MX_GPIO_Init();
   MX_SDMMC1_SD_Init();
   MX_FileX_Init();
+  MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
 //SD Card Detect
 //şimdilik MPU kullanmıyoruz  //SD MMC1 test kodu
@@ -121,6 +141,30 @@ int main(void)
       fx_media_flush(&sd_media);
       fx_media_close(&sd_media);
   }
+
+  ENC28J60_Init();
+  lwip_init();
+  ip4_addr_t ip, netmask, gw;
+  IP4_ADDR(&ip,      192, 168, 1, 100);
+  IP4_ADDR(&netmask, 255, 255, 255, 0);
+  IP4_ADDR(&gw,      192, 168, 1,   1);
+
+  // netif ekle
+  netif_add(&enc_netif, &ip, &netmask, &gw,
+            NULL, enc28j60_netif_init, ethernet_input);
+  netif_set_default(&enc_netif);
+  netif_set_up(&enc_netif);
+  // HTTP server başlat
+  struct tcp_pcb *pcb = tcp_new();
+  tcp_bind(pcb, IP_ADDR_ANY, 80);
+  struct tcp_pcb *listen_pcb = tcp_listen(pcb);
+  if (listen_pcb == NULL)
+  {
+      // RAM yetmedi
+      while(1);
+  }
+  tcp_accept(listen_pcb, http_accept);
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -130,6 +174,24 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+	    uint16_t len = ENC28J60_PacketReceive(pkt_buf, sizeof(pkt_buf));
+	    if (len > 0)
+	    {
+	        struct pbuf *p = pbuf_alloc(PBUF_RAW, len, PBUF_POOL);
+	        if (p != NULL)
+	        {
+	            pbuf_take(p, pkt_buf, len);
+	            if (enc_netif.input(p, &enc_netif) != ERR_OK)
+	                pbuf_free(p);
+	        }
+	    }
+	    sys_check_timeouts();
+
+	    if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_SET)
+	    {
+	        button_count++;
+	        HAL_Delay(200);
+	    }
   }
   /* USER CODE END 3 */
 }
@@ -220,20 +282,88 @@ static void MX_SDMMC1_SD_Init(void)
 }
 
 /**
+  * @brief SPI1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_SPI1_Init(void)
+{
+
+  /* USER CODE BEGIN SPI1_Init 0 */
+
+  /* USER CODE END SPI1_Init 0 */
+
+  SPI_AutonomousModeConfTypeDef HAL_SPI_AutonomousMode_Cfg_Struct = {0};
+
+  /* USER CODE BEGIN SPI1_Init 1 */
+
+  /* USER CODE END SPI1_Init 1 */
+  /* SPI1 parameter configuration*/
+  hspi1.Instance = SPI1;
+  hspi1.Init.Mode = SPI_MODE_MASTER;
+  hspi1.Init.Direction = SPI_DIRECTION_2LINES;
+  hspi1.Init.DataSize = SPI_DATASIZE_8BIT;
+  hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
+  hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
+  hspi1.Init.NSS = SPI_NSS_SOFT;
+  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_2;
+  hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
+  hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
+  hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
+  hspi1.Init.CRCPolynomial = 0x7;
+  hspi1.Init.NSSPMode = SPI_NSS_PULSE_DISABLE;
+  hspi1.Init.NSSPolarity = SPI_NSS_POLARITY_LOW;
+  hspi1.Init.FifoThreshold = SPI_FIFO_THRESHOLD_01DATA;
+  hspi1.Init.MasterSSIdleness = SPI_MASTER_SS_IDLENESS_00CYCLE;
+  hspi1.Init.MasterInterDataIdleness = SPI_MASTER_INTERDATA_IDLENESS_00CYCLE;
+  hspi1.Init.MasterReceiverAutoSusp = SPI_MASTER_RX_AUTOSUSP_DISABLE;
+  hspi1.Init.MasterKeepIOState = SPI_MASTER_KEEP_IO_STATE_DISABLE;
+  hspi1.Init.IOSwap = SPI_IO_SWAP_DISABLE;
+  hspi1.Init.ReadyMasterManagement = SPI_RDY_MASTER_MANAGEMENT_INTERNALLY;
+  hspi1.Init.ReadyPolarity = SPI_RDY_POLARITY_HIGH;
+  if (HAL_SPI_Init(&hspi1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  HAL_SPI_AutonomousMode_Cfg_Struct.TriggerState = SPI_AUTO_MODE_DISABLE;
+  HAL_SPI_AutonomousMode_Cfg_Struct.TriggerSelection = SPI_GRP1_GPDMA_CH0_TCF_TRG;
+  HAL_SPI_AutonomousMode_Cfg_Struct.TriggerPolarity = SPI_TRIG_POLARITY_RISING;
+  if (HAL_SPIEx_SetConfigAutonomousMode(&hspi1, &HAL_SPI_AutonomousMode_Cfg_Struct) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN SPI1_Init 2 */
+
+  /* USER CODE END SPI1_Init 2 */
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
   */
 static void MX_GPIO_Init(void)
 {
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
   /* USER CODE BEGIN MX_GPIO_Init_1 */
 
   /* USER CODE END MX_GPIO_Init_1 */
 
   /* GPIO Ports Clock Enable */
-  __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOD_CLK_ENABLE();
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOA, ETH_RESET_Pin|ETH_CHIP_SELECT_Pin, GPIO_PIN_SET);
+
+  /*Configure GPIO pins : ETH_RESET_Pin ETH_CHIP_SELECT_Pin */
+  GPIO_InitStruct.Pin = ETH_RESET_Pin|ETH_CHIP_SELECT_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
